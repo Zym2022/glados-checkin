@@ -1,5 +1,12 @@
 # GLaDOS 自动签到
 
+> **⚠️ 2026-12-14 方案变更**：GLaDOS 自 12-12 起对签到接口新增 challenge/proof 校验，
+> 并**按来源 IP 封锁数据中心 IP**——GitHub Actions 的机房 IP 一律被拒
+> （`code=6: Bot check-in is not allowed`），云端定时方案已停用。
+> 本仓库保留作存档：脚本已适配新协议（challenge/proof），**在本地/住宅 IP 下可正常签到**，
+> 用法：配好 `config.json` 后运行 `python3 glados_checkin.py`。
+> 若 GLaDOS 未来放宽检测，可参考 git 历史恢复 schedule 点位。
+
 每天自动完成 [glados.rocks/console/checkin](https://glados.rocks/console/checkin) 的签到，无需手动打开网站。
 
 **原理**：你点击"签到"按钮时，浏览器实际是向 `https://glados.rocks/api/user/checkin` 发了一个 POST 请求。本脚本带上你登录后的 Cookie 复现这次请求，签到结果和手动点击完全一样。
