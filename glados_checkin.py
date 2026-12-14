@@ -19,9 +19,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import random
 import sys
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime
@@ -30,6 +33,8 @@ DOMAIN = os.environ.get("GLADOS_DOMAIN", "glados.rocks")
 BASE_URL = f"https://{DOMAIN}"
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
 TIMEOUT = 30
+# 官方前端 JS（模块 613）的 proof 盐值；协议再变更时需更新
+PROOF_SALT = "glados-observe-v1"
 
 EXIT_OK, EXIT_ERROR, EXIT_AUTH = 0, 1, 2
 
@@ -59,13 +64,22 @@ def load_config() -> tuple[str, str]:
 
 
 def call_api(path: str, cookie: str, user_agent: str, payload: dict | None = None) -> dict:
+    # 2026-12 起服务端有 bot 检测，请求头尽量贴近真实浏览器（Firefox）的 XHR 指纹
     headers = {
         "cookie": cookie,
         "user-agent": user_agent,
+        "accept": "*/*",
+        "accept-language": "zh-CN,zh;q=0.8,zh-TW;q=0.7,zh-HK;q=0.5,en-US;q=0.3,en;q=0.2",
         "referer": f"{BASE_URL}/console/checkin",
-        "content-type": "application/json;charset=UTF-8",
+        "sec-fetch-dest": "empty",
+        "sec-fetch-mode": "cors",
+        "sec-fetch-site": "same-origin",
     }
-    data = json.dumps(payload).encode() if payload is not None else None
+    data = None
+    if payload is not None:
+        headers["content-type"] = "application/json;charset=UTF-8"
+        headers["origin"] = BASE_URL
+        data = json.dumps(payload).encode()
     request = urllib.request.Request(BASE_URL + path, data=data, headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
@@ -110,8 +124,26 @@ def main() -> int:
     cookie, user_agent = load_config()
     log(f"开始签到（{DOMAIN}）")
 
+    # 2026-12 新协议：先取 challenge，带 nonce+proof 签到；
+    # 缺 proof 的请求会被判为 Bot（code=6）直接拒绝
+    nonce = None
     try:
-        result = call_api("/api/user/checkin", cookie, user_agent, {"token": DOMAIN})
+        challenge = call_api("/api/user/checkin/challenge", cookie, user_agent)
+        nonce = challenge.get("nonce")
+        if challenge.get("turnstile"):
+            log("警告：challenge 要求 turnstile 人机验证，纯脚本可能无法通过")
+    except RuntimeError as exc:
+        log(f"获取 challenge 失败（降级为无 proof 签到，可能只得保底分）：{exc}")
+
+    payload = {"token": DOMAIN}
+    if nonce:
+        payload["nonce"] = nonce
+        payload["proof"] = hashlib.sha256(f"{nonce}.{PROOF_SALT}".encode()).hexdigest()
+        # 前端要求取到 nonce 后等待 >=2.5s 再提交（模拟人类反应）
+        time.sleep(random.uniform(2.8, 4.5))
+
+    try:
+        result = call_api("/api/user/checkin", cookie, user_agent, payload)
     except RuntimeError as exc:
         log(f"签到请求失败：{exc}")
         return EXIT_ERROR
@@ -119,6 +151,10 @@ def main() -> int:
     code = result.get("code")
     message = extract_message(result)
 
+    if code == 6:
+        log(f"签到被拒（code=6）：{message}")
+        log("服务端 bot 检测未通过，协议可能已再次变更，需参考社区最新修复更新 PROOF_SALT 或流程。")
+        return EXIT_ERROR
     if code == -2:
         log(f"签到被拒绝（code={code}）：{message}")
         log("Cookie 已过期或 User-Agent 与登录浏览器不一致。请重新登录 glados.rocks，"
@@ -128,7 +164,9 @@ def main() -> int:
         log(f"签到失败（code={code}）：{message}")
         return EXIT_ERROR
 
-    log(f"{'今日已签到过' if code == 1 else '签到成功'}：{message}")
+    points = result.get("points")
+    suffix = f"，本次 +{points} 分" if points else ""
+    log(f"{'今日已签到过' if code == 1 else '签到成功'}：{message}{suffix}")
 
     # 顺手查一下剩余天数，失败不影响签到结果
     try:
