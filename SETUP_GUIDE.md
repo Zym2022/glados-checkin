@@ -1,5 +1,10 @@
 # 从零复刻：GLaDOS 自动签到（GitHub Actions 版）
 
+> **⚠️ 2026-12-14 起本教程的 GitHub Actions 方案已失效**：GLaDOS 对签到接口新增
+> challenge/proof 校验并封锁数据中心 IP（GitHub 机房 IP 一律 `code=6` 拒绝）。
+> 本教程中的**脚本部分仍有效**（已含新协议，本地/住宅 IP 可用，跑法见其 docstring），
+> 云端调度部分仅作历史参考。若 GLaDOS 放宽检测可恢复。
+
 本文教你在一台全新电脑上，从零搭一套"电脑不开机也能每天自动签 GLaDOS"的方案。全程约 15 分钟。
 
 ## 方案原理
